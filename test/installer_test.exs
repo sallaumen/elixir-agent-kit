@@ -108,7 +108,7 @@ defmodule ElixirAgentKit.InstallerTest do
 
     assert get(root, "AGENTS.md") ==
              original <>
-               "\n<!-- elixir-agent-kit:start -->\n" <>
+               "<!-- elixir-agent-kit:start -->\n" <>
                (get(root, "AGENTS.md")
                 |> String.split("<!-- elixir-agent-kit:start -->\n", parts: 2)
                 |> List.last())
@@ -396,27 +396,63 @@ defmodule ElixirAgentKit.InstallerTest do
     end
   end
 
-  test "generated instruction files start at the first line and append after one blank line",
-       %{root: root} do
-    Installer.run(:install, root, agents: [:codex, :claude])
-    assert String.starts_with?(get(root, "AGENTS.md"), "<!-- elixir-agent-kit:start -->\n")
-    assert String.starts_with?(get(root, "CLAUDE.md"), "<!-- elixir-agent-kit:start -->\n")
-    Installer.run(:uninstall, root)
+  test "install and uninstall preserve the exact bytes around the managed block", %{root: root} do
+    start = "<!-- elixir-agent-kit:start -->"
+    finish = "<!-- elixir-agent-kit:end -->"
 
-    # Uninstall leaves one final newline where the block was; the text itself is exact.
-    for {before, expected, restored} <- [
-          {"text", "text\n\n<!-- elixir-agent-kit:start -->\n", "text\n"},
-          {"text\n", "text\n\n<!-- elixir-agent-kit:start -->\n", "text\n"},
-          {"text\n\n", "text\n\n<!-- elixir-agent-kit:start -->\n", "text\n"},
-          {"", "<!-- elixir-agent-kit:start -->\n", ""}
+    for {prefix, suffix, eol} <- [
+          {"before\n\nlocal  \n\n\n", "\nafter\n\nlast", "\n"},
+          {"before\r\n\r\nlocal  \r\n\r\n\r\n", "\r\nafter\r\n\r\nlast", "\r\n"},
+          {"before\r\n\nlocal  \n\r\n\n", "\n\r\nafter\r\n\nlast", "\r\n"}
         ] do
-      put(root, "AGENTS.md", before)
-      Installer.run(:install, root, agents: [:codex])
-      assert String.starts_with?(get(root, "AGENTS.md"), expected)
-      assert {:ok, []} = Installer.run(:check, root)
-      Installer.run(:uninstall, root)
-      assert get(root, "AGENTS.md") == restored
+      put(root, "AGENTS.md", prefix)
+      assert {:ok, _} = Installer.run(:install, root)
+      installed = get(root, "AGENTS.md")
+      assert String.starts_with?(installed, prefix <> start <> eol)
+      assert String.ends_with?(installed, finish <> eol)
+      put(root, "AGENTS.md", installed <> suffix)
+
+      for action <- [:check, :sync, :sync] do
+        assert {:ok, []} = Installer.run(action, root)
+        assert get(root, "AGENTS.md") == installed <> suffix
+      end
+
+      assert {:ok, _} = Installer.run(:uninstall, root)
+      assert get(root, "AGENTS.md") == prefix <> suffix
     end
+  end
+
+  test "an unterminated last line survives installation and removal", %{root: root} do
+    for original <- ["", "text", "heading\r\nlast line"] do
+      put(root, "AGENTS.md", original)
+      assert {:ok, _} = Installer.run(:install, root)
+      installed = get(root, "AGENTS.md")
+      assert String.starts_with?(installed, "<!-- elixir-agent-kit:start -->")
+      assert String.ends_with?(installed, original)
+      assert {:ok, []} = Installer.run(:check, root)
+      assert {:ok, _} = Installer.run(:uninstall, root)
+      assert get(root, "AGENTS.md") == original
+    end
+  end
+
+  test "a sync that replaces the block keeps mixed endings and blank lines outside it",
+       %{root: root} do
+    before = "# Project\r\nMore\n\n\r\n"
+    suffix = "\nLocal\r\nlast"
+    put(root, "CLAUDE.md", before)
+    assert {:ok, _} = Installer.run(:install, root, agents: [:claude])
+    File.write!(Path.join(root, "CLAUDE.md"), suffix, [:append])
+    put(root, "AGENTS.md", "project instructions")
+    assert {:drift, _} = Installer.run(:check, root)
+    assert {:ok, paths} = Installer.run(:sync, root)
+    assert "CLAUDE.md" in paths
+    updated = get(root, "CLAUDE.md")
+    assert String.starts_with?(updated, before <> "<!-- elixir-agent-kit:start -->\r\n")
+    assert String.ends_with?(updated, "<!-- elixir-agent-kit:end -->\r\n" <> suffix)
+    assert updated =~ "@AGENTS.md\r\n"
+    assert {:ok, []} = Installer.run(:sync, root)
+    assert {:ok, _} = Installer.run(:uninstall, root)
+    assert get(root, "CLAUDE.md") == before <> suffix
   end
 
   test "a block survives a linter removing the blank lines around it", %{root: root} do
@@ -459,23 +495,37 @@ defmodule ElixirAgentKit.InstallerTest do
     assert {:ok, []} = Installer.run(:check, root)
   end
 
-  test "a block recorded by a pre-0.6 install is still recognized", %{root: root} do
-    put(root, "AGENTS.md", "# Mine\n")
-    Installer.run(:install, root, agents: [:codex])
-    state = get(root, ".elixir-agent-kit/state.tsv")
+  test "sync migrates pre-0.6 separators without joining markers to an unterminated line",
+       %{root: root} do
+    unterminated = "# Instructions\n\n```txt\nexample\n```"
 
-    [block] =
-      Regex.run(
-        ~r/<!-- elixir-agent-kit:start -->\n.*?<!-- elixir-agent-kit:end -->\n/s,
-        get(root, "AGENTS.md")
-      )
+    for {before, suffix} <- [
+          {"# Mine\n", ""},
+          {unterminated, ""},
+          {unterminated, "\r\n\nLater text"}
+        ] do
+      put(root, "AGENTS.md", "")
+      assert {:ok, _} = Installer.run(:install, root)
+      block = get(root, "AGENTS.md")
+      state = get(root, ".elixir-agent-kit/state.tsv")
+      legacy = :crypto.hash(:sha256, "\n\n" <> block) |> Base.encode16(case: :lower)
+      [_, current] = Regex.run(~r/^block\tAGENTS\.md\t([a-f0-9]{64})/m, state)
+      put(root, ".elixir-agent-kit/state.tsv", String.replace(state, current, legacy))
+      put(root, "AGENTS.md", before <> "\n\n" <> block <> suffix)
 
-    legacy = :crypto.hash(:sha256, "\n\n" <> block) |> Base.encode16(case: :lower)
-    [_, current] = Regex.run(~r/^block\tAGENTS\.md\t([a-f0-9]{64})/m, state)
-    put(root, ".elixir-agent-kit/state.tsv", String.replace(state, current, legacy))
-    assert {:drift, [".elixir-agent-kit/state.tsv"]} = Installer.run(:check, root)
-    assert {:ok, [".elixir-agent-kit/state.tsv"]} = Installer.run(:sync, root)
-    assert {:ok, []} = Installer.run(:check, root)
+      assert {:drift, ["AGENTS.md", ".elixir-agent-kit/state.tsv"]} = Installer.run(:check, root)
+      assert {:ok, ["AGENTS.md", ".elixir-agent-kit/state.tsv"]} = Installer.run(:sync, root)
+
+      if String.ends_with?(before, "\n") do
+        assert get(root, "AGENTS.md") == before <> block <> suffix
+      else
+        assert get(root, "AGENTS.md") == block <> before <> suffix
+      end
+
+      assert {:ok, []} = Installer.run(:check, root)
+      assert {:ok, _} = Installer.run(:uninstall, root)
+      assert get(root, "AGENTS.md") == before <> suffix
+    end
   end
 
   test "a CLAUDE.md that already imports AGENTS.md is not given a second import",
@@ -504,7 +554,7 @@ defmodule ElixirAgentKit.InstallerTest do
     assert {:ok, paths} = Installer.run(:install, root, agents: [:claude])
     assert "CLAUDE.md" in paths
     claude = get(root, "CLAUDE.md")
-    assert String.starts_with?(claude, original <> "\n<!-- elixir-agent-kit:start -->\n")
+    assert String.starts_with?(claude, original <> "<!-- elixir-agent-kit:start -->\n")
     assert String.ends_with?(claude, "<!-- elixir-agent-kit:end -->\n")
 
     assert get(root, ".elixir-agent-kit/state.tsv") =~

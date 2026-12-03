@@ -239,19 +239,18 @@ defmodule ElixirAgentKit.Installer do
 
     Enum.reduce(paths, [], fn path, changes ->
       safe_path!(root, path)
-      raw = read(root, path)
-      current = normalize_text(raw)
       old = previous[path]
       new = desired[path]
       kind = if new, do: elem(new, 0), else: elem(old, 0)
-      owned = if kind == :block, do: extract_block(current, path), else: current
+      current = if kind == :block, do: read(root, path), else: read_text(root, path)
+      owned = if kind == :block, do: extract_block(current, path, old), else: current
 
       if action != :check do
         cond do
           old == nil and owned != nil ->
             fail!("unmanaged content at #{path}; nothing was written")
 
-          old != nil and owned != nil and not recorded?(owned, elem(old, 1)) ->
+          old != nil and owned != nil and not recorded?(normalize_text(owned), elem(old, 1)) ->
             fail!(
               "locally modified managed content at #{path}; preserve it before syncing; nothing was written"
             )
@@ -274,16 +273,10 @@ defmodule ElixirAgentKit.Installer do
             if remaining == nil and elem(old, 2) == :existing, do: "", else: remaining
 
           {:block, {:block, value}} ->
-            if owned,
-              do: String.replace(current, owned, value, global: false),
-              else: (current || "") <> separator(current) <> value
+            put_block(current, owned, value)
         end
 
-      # A block keeps the line endings of the file it lives in; owned files are
-      # compared after normalization, so a checkout that converted them is not drift.
-      if kind == :block and crlf?(raw),
-        do: put_change(changes, path, raw, to_crlf(contents)),
-        else: put_change(changes, path, current, contents)
+      put_change(changes, path, current, contents)
     end)
   end
 
@@ -291,27 +284,29 @@ defmodule ElixirAgentKit.Installer do
   # preceded it, so an upgrade from such a state must still recognize the block.
   defp recorded?(owned, hash), do: digest(owned) == hash or digest("\n\n" <> owned) == hash
 
-  # The blank line between the user's text and the block belongs to the user's
-  # text, so the block is found and hashed from marker to marker whatever
-  # surrounds it, and the file gains no leading or repeated blank lines.
-  defp separator(nil), do: ""
-  defp separator(""), do: ""
+  # Keep every added byte between the markers. A file with an unterminated
+  # last line can receive the block at the top without changing that line.
+  defp put_block(contents, nil, block) do
+    contents = contents || ""
+    insert_block(contents, with_line_endings(block, contents), "")
+  end
 
-  defp separator(contents) do
-    cond do
-      String.ends_with?(contents, "\n\n") -> ""
-      String.ends_with?(contents, "\n") -> "\n"
-      true -> "\n\n"
+  defp put_block(contents, owned, block) do
+    if normalize_text(owned) == block do
+      contents
+    else
+      [before, rest] = :binary.split(contents, owned)
+      insert_block(before, with_line_endings(block, owned), rest)
     end
   end
 
-  defp crlf?(nil), do: false
-  defp crlf?(contents), do: String.contains?(contents, "\r\n")
+  defp insert_block(before, block, rest) do
+    if String.ends_with?(before, "\n"), do: before <> block <> rest, else: block <> before <> rest
+  end
 
-  defp to_crlf(nil), do: nil
-
-  defp to_crlf(contents),
-    do: contents |> String.replace("\r\n", "\n") |> String.replace("\n", "\r\n")
+  defp with_line_endings(block, sample) do
+    if String.contains?(sample, "\r\n"), do: String.replace(block, "\n", "\r\n"), else: block
+  end
 
   # Managed text is compared with LF endings and a final newline before the end
   # marker, so an editor that converts endings or strips the last newline leaves
@@ -328,20 +323,30 @@ defmodule ElixirAgentKit.Installer do
 
   defp read_text(root, path), do: normalize_text(read(root, path))
 
-  defp extract_block(nil, _path), do: nil
+  defp extract_block(contents, path, recorded \\ nil)
+  defp extract_block(nil, _path, _recorded), do: nil
 
-  defp extract_block(contents, path) do
+  defp extract_block(contents, path, recorded) do
     starts = length(:binary.matches(contents, "<!-- elixir-agent-kit:start -->"))
     ends = length(:binary.matches(contents, "<!-- elixir-agent-kit:end -->"))
 
-    case {starts, ends, String.split(contents, @start, parts: 2)} do
-      {0, 0, _} ->
+    case {starts, ends} do
+      {0, 0} ->
         nil
 
-      {1, 1, [_before, tail]} ->
-        case String.split(tail, @finish, parts: 2) do
-          [body, _after] -> @start <> body <> @finish
-          _ -> fail!("malformed managed block in #{path}")
+      {1, 1} ->
+        pattern =
+          ~r/((?:\r?\n){2})?(<!-- elixir-agent-kit:start -->\r?\n.*?<!-- elixir-agent-kit:end -->(?:\r?\n|\z))/s
+
+        case Regex.run(pattern, contents, capture: :all_but_first) do
+          [separator, block] ->
+            # Pre-0.6 blocks owned exactly two additional line endings.
+            if recorded && digest("\n\n" <> normalize_text(block)) == elem(recorded, 1),
+              do: separator <> block,
+              else: block
+
+          nil ->
+            fail!("malformed managed block in #{path}")
         end
 
       _ ->
@@ -349,15 +354,10 @@ defmodule ElixirAgentKit.Installer do
     end
   end
 
-  defp remove_block(nil, _), do: nil
   defp remove_block(contents, nil), do: contents
 
   defp remove_block(contents, block) do
-    [before, rest] = String.split(contents, block, parts: 2)
-    # Drop the blank line the installer added before the block, never the user's own newline.
-    before = String.replace(before, ~r/\n{2,}\z/, "\n")
-
-    case before <> rest do
+    case String.replace(contents, block, "", global: false) do
       "" -> nil
       remaining -> remaining
     end
