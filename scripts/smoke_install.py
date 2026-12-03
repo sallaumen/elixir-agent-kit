@@ -43,9 +43,11 @@ def check_index_links(root, pointers):
             assert set(selected_rows) == {"code-review", "debugging"}, (path, selected_rows)
         for target in re.findall(r'\]\(([^)]+)\)', content):
             destination = Path(unquote(target.split('#', 1)[0]))
+            resolved = (index.parent / destination).resolve()
             if args.git_url:
-                assert not destination.is_absolute(), (path, target)
-            assert (index.parent / destination).is_file(), (path, target)
+                library = root / args.deps_path / "elixir_agent_kit/priv/library"
+                assert not destination.is_absolute() and library.resolve() in resolved.parents, (path, target)
+            assert resolved.is_file(), (path, target)
 
 
 with tempfile.TemporaryDirectory(prefix="elixir-agent-kit-consumer-") as tmp:
