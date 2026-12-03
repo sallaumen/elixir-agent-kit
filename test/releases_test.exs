@@ -11,6 +11,32 @@ defmodule ElixirAgentKit.ReleasesTest do
     assert {:error, :no_stable_release} = Releases.latest_stable("abc\trefs/tags/v1.0.0-rc.1\n")
   end
 
+  test "upgrade instructions match the dependency source" do
+    latest = Version.parse!("2.0.0")
+
+    hex = Mix.Tasks.AgentKit.Outdated.upgrade_steps(Hex.SCM, latest)
+    assert hex =~ "Confirm 2.0.0 is published in your Hex registry"
+    assert hex =~ "If it is missing, wait for publication"
+    assert hex =~ "requirement in mix.exs if it allows 2.0.0"
+    refute hex =~ "tag:"
+
+    git = Mix.Tasks.AgentKit.Outdated.upgrade_steps(Mix.SCM.Git, latest)
+    assert git =~ ~s(tag: "v2.0.0")
+    refute git =~ "Hex registry"
+
+    path = Mix.Tasks.AgentKit.Outdated.upgrade_steps(Mix.SCM.Path, latest)
+    assert path =~ "Update the source"
+
+    for steps <- [hex, git, path] do
+      assert String.split(steps, "\n") |> Enum.filter(&String.starts_with?(&1, "  mix ")) == [
+               "  mix deps.update elixir_agent_kit",
+               "  mix agent_kit.sync --dry-run",
+               "  mix agent_kit.sync",
+               "  mix agent_kit.check"
+             ]
+    end
+  end
+
   test "git query works against an isolated repository and fails for an unavailable remote" do
     root = Path.join(System.tmp_dir!(), "eak-release-#{System.unique_integer([:positive])}")
     File.mkdir_p!(root)
