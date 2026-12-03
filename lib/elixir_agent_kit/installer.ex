@@ -284,19 +284,20 @@ defmodule ElixirAgentKit.Installer do
   # last line can receive the block at the top without changing that line.
   defp put_block(contents, nil, block) do
     contents = contents || ""
-    block = with_line_endings(block, contents)
-
-    if String.ends_with?(contents, "\n"), do: contents <> block, else: block <> contents
+    insert_block(contents, with_line_endings(block, contents), "")
   end
 
   defp put_block(contents, owned, block) do
     if normalize_text(owned) == block do
       contents
     else
-      value = with_line_endings(block, owned)
-      value = if String.ends_with?(owned, "\n"), do: value, else: String.trim_trailing(value)
-      String.replace(contents, owned, value, global: false)
+      [before, rest] = :binary.split(contents, owned)
+      insert_block(before, with_line_endings(block, owned), rest)
     end
+  end
+
+  defp insert_block(before, block, rest) do
+    if String.ends_with?(before, "\n"), do: before <> block <> rest, else: block <> before <> rest
   end
 
   defp with_line_endings(block, sample) do

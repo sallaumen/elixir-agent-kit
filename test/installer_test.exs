@@ -474,27 +474,37 @@ defmodule ElixirAgentKit.InstallerTest do
     assert {:ok, []} = Installer.run(:check, root)
   end
 
-  test "a block recorded by a pre-0.6 install is still recognized", %{root: root} do
-    put(root, "AGENTS.md", "# Mine\n")
-    Installer.run(:install, root, agents: [:codex])
-    state = get(root, ".elixir-agent-kit/state.tsv")
+  test "sync migrates pre-0.6 separators without joining markers to an unterminated line",
+       %{root: root} do
+    unterminated = "# Instructions\n\n```txt\nexample\n```"
 
-    [block] =
-      Regex.run(
-        ~r/<!-- elixir-agent-kit:start -->\n.*?<!-- elixir-agent-kit:end -->\n/s,
-        get(root, "AGENTS.md")
-      )
+    for {before, suffix} <- [
+          {"# Mine\n", ""},
+          {unterminated, ""},
+          {unterminated, "\r\n\nLater text"}
+        ] do
+      put(root, "AGENTS.md", "")
+      assert {:ok, _} = Installer.run(:install, root)
+      block = get(root, "AGENTS.md")
+      state = get(root, ".elixir-agent-kit/state.tsv")
+      legacy = :crypto.hash(:sha256, "\n\n" <> block) |> Base.encode16(case: :lower)
+      [_, current] = Regex.run(~r/^block\tAGENTS\.md\t([a-f0-9]{64})/m, state)
+      put(root, ".elixir-agent-kit/state.tsv", String.replace(state, current, legacy))
+      put(root, "AGENTS.md", before <> "\n\n" <> block <> suffix)
 
-    legacy = :crypto.hash(:sha256, "\n\n" <> block) |> Base.encode16(case: :lower)
-    # That installer appended two additional newlines even to an already terminated file.
-    put(root, "AGENTS.md", "# Mine\n\n\n" <> block)
-    [_, current] = Regex.run(~r/^block\tAGENTS\.md\t([a-f0-9]{64})/m, state)
-    put(root, ".elixir-agent-kit/state.tsv", String.replace(state, current, legacy))
-    assert {:drift, ["AGENTS.md", ".elixir-agent-kit/state.tsv"]} = Installer.run(:check, root)
-    assert {:ok, ["AGENTS.md", ".elixir-agent-kit/state.tsv"]} = Installer.run(:sync, root)
-    assert {:ok, []} = Installer.run(:check, root)
-    assert {:ok, _} = Installer.run(:uninstall, root)
-    assert get(root, "AGENTS.md") == "# Mine\n"
+      assert {:drift, ["AGENTS.md", ".elixir-agent-kit/state.tsv"]} = Installer.run(:check, root)
+      assert {:ok, ["AGENTS.md", ".elixir-agent-kit/state.tsv"]} = Installer.run(:sync, root)
+
+      if String.ends_with?(before, "\n") do
+        assert get(root, "AGENTS.md") == before <> block <> suffix
+      else
+        assert get(root, "AGENTS.md") == block <> before <> suffix
+      end
+
+      assert {:ok, []} = Installer.run(:check, root)
+      assert {:ok, _} = Installer.run(:uninstall, root)
+      assert get(root, "AGENTS.md") == before <> suffix
+    end
   end
 
   test "a CLAUDE.md that already imports AGENTS.md is not given a second import",
