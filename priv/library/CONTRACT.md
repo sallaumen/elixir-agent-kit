@@ -47,6 +47,10 @@ The plans folder is ignored by Git: a plan survives compaction and another sessi
 
 ## Validate the changed risk
 
+Before recommending an engineering change, name the claim and run the smallest check that could disprove it. Before declaring work complete, run the check against the final revision. Report the command or observation, its result and what it covered. If the check cannot run, name the assumption that remains and how to test it.
+
+Use the standalone [prove-it skill](https://github.com/DeadInternetStudios/100x-engineer-skill/blob/93403445755e1e3269914d4af1829e703c72b9e6/standalone/prove-it/SKILL.md) for this check when available. The same steps apply without it. Run the full 100x workflow only on explicit request and follow the project's own validation and approval rules.
+
 Establish a proportional baseline. Separate pre-existing failures from regressions. Choose tests that expose the actual risk and boundary; avoid tests that only repeat implementation details. For UI behavior, exercise the running application where available. For external effects, prefer fixtures or a suitable test environment.
 
 Report what was inspected, simulated and observed in execution. A screenshot does not prove interaction, a mocked response does not prove provider access, and a passing suite does not establish all acceptance criteria. Stop expanding checks when the relevant uncertainty is resolved and project gates are satisfied.
