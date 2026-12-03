@@ -127,7 +127,9 @@ omit them from its selection instead of reading them as general engineering rule
 
 `house-patterns` is the kit's own addition: a workflow for bringing existing code to
 patterns a project has already established, one verifiable step at a time, without
-changing what callers observe. The Elixir context grew from the same source as
+changing what callers observe. A paired routing exercise using a fictional refund
+rule clarified when a written convention is a constraint on a functional refactor
+and when conformance itself is the requested result. The Elixir context grew from the same source as
 `provider-calls`: an inventory of the practices agent-board follows in its code,
 tests and maintainer contract (clients as values with typed failure reasons,
 per-item isolation in sync jobs, claim-before-effect writes, data loading in
