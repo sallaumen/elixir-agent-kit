@@ -35,7 +35,10 @@ defmodule ElixirAgentKit.Installer do
   # consumer as in sync while one is missing, because the links would be broken.
   def missing_library_files(library, skills \\ ["all"]) do
     enabled =
-      Enum.filter(ElixirAgentKit.catalog(), &(skills == ["all"] or &1.id in skills))
+      Enum.filter(ElixirAgentKit.catalog(), fn skill ->
+        # The large-task instructions always link this workflow, even with a filtered catalog.
+        skills == ["all"] or skill.id in skills or skill.id == "delivery-coordination"
+      end)
 
     ~w(CONTRACT.md ROUTING.md ELIXIR.md EVOLUTION.md HANDOFF.md templates/task-plan.md)
     |> Kernel.++(Enum.map(enabled, &"skills/#{&1.id}/SKILL.md"))
