@@ -42,11 +42,13 @@ defmodule ElixirAgentKit.Installer do
     |> Enum.reject(&File.regular?(Path.join(library, &1)))
   end
 
+  @doc false
+  def default_selection, do: [agents: [:generic], skills: :all]
+
   defp configuration(opts, previous) do
-    agents = opts[:agents] || (previous && previous.agents) || ["generic"]
-    skills = opts[:skills] || (previous && previous.skills) || ["all"]
-    agents = normalize(agents)
-    skills = normalize(skills)
+    fallback = previous || default_selection()
+    agents = normalize(opts[:agents] || fallback[:agents])
+    skills = normalize(opts[:skills] || fallback[:skills])
     known = Enum.map(ElixirAgentKit.catalog(), & &1.id)
 
     unless agents != [] and Enum.all?(agents, &(&1 in @agents)),
