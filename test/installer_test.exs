@@ -572,7 +572,7 @@ defmodule ElixirAgentKit.InstallerTest do
     assert Installer.missing_library_files(ElixirAgentKit.library_path()) == []
 
     assert Installer.missing_library_files("/nonexistent", ["debugging"]) ==
-             ~w(CONTRACT.md ROUTING.md ELIXIR.md EVOLUTION.md HANDOFF.md templates/task-plan.md skills/debugging/SKILL.md)
+             ~w(CONTRACT.md ROUTING.md ELIXIR.md EVOLUTION.md HANDOFF.md templates/task-plan.md skills/delivery-coordination/SKILL.md skills/debugging/SKILL.md)
   end
 
   test "uninstall refuses selection flags before touching anything" do

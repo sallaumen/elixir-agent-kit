@@ -37,8 +37,10 @@ defmodule ElixirAgentKit.Installer do
     enabled =
       Enum.filter(ElixirAgentKit.catalog(), &(skills == ["all"] or &1.id in skills))
 
-    ~w(CONTRACT.md ROUTING.md ELIXIR.md EVOLUTION.md HANDOFF.md templates/task-plan.md)
+    # The large-task instructions link delivery-coordination independently of the catalog.
+    ~w(CONTRACT.md ROUTING.md ELIXIR.md EVOLUTION.md HANDOFF.md templates/task-plan.md skills/delivery-coordination/SKILL.md)
     |> Kernel.++(Enum.map(enabled, &"skills/#{&1.id}/SKILL.md"))
+    |> Enum.uniq()
     |> Enum.reject(&File.regular?(Path.join(library, &1)))
   end
 

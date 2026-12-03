@@ -34,22 +34,41 @@ def snapshot(root):
             and not any(part in {"_build", ".git"} for part in p.relative_to(root).parts)}
 
 
+def check_index_links(root, pointers):
+    for path in [".elixir-agent-kit/START.md", *sorted(pointers)]:
+        index = root / path
+        content = index.read_text()
+        if args.git_url:
+            selected_rows = re.findall(r"^\| \[([^\]]+)\]", content, re.MULTILINE)
+            assert set(selected_rows) == {"code-review", "debugging"}, (path, selected_rows)
+        for target in re.findall(r'\]\(([^)]+)\)', content):
+            destination = Path(unquote(target.split('#', 1)[0]))
+            resolved = (index.parent / destination).resolve()
+            if args.git_url:
+                library = root / args.deps_path / "elixir_agent_kit/priv/library"
+                assert not destination.is_absolute() and library.resolve() in resolved.parents, (path, target)
+            assert resolved.is_file(), (path, target)
+
+
 with tempfile.TemporaryDirectory(prefix="elixir-agent-kit-consumer-") as tmp:
     root = Path(tmp) / "original consumer"
     root.mkdir()
     source = (f'git: {json.dumps(args.git_url)}, ref: {json.dumps(args.ref)}' if args.git_url
               else f'path: {json.dumps(str(package))}')
-    (root / "mix.exs").write_text(('''defmodule Smoke.MixProject do
+    # Git consumers carry their selection in installer state across the move.
+    config = "" if args.git_url else "elixir_agent_kit: [agents: [:codex, :claude, :generic], skills: :all],"
+    selection = ["--agents", "codex,claude,generic", "--skills", "code-review,debugging"] if args.git_url else []
+    (root / "mix.exs").write_text(f'''defmodule Smoke.MixProject do
   use Mix.Project
   def project do
     [app: :kit_consumer_smoke, version: "0.0.0", elixir: "~> 1.15",
-     deps_path: DEPS_PATH,
-     elixir_agent_kit: [agents: [:codex, :claude, :generic], skills: :all],
-     deps: [{:elixir_agent_kit, ''' + source + ''', only: [:dev, :test], runtime: false}]]
+     deps_path: {json.dumps(args.deps_path)},
+     {config}
+     deps: [{{:elixir_agent_kit, {source}, only: [:dev, :test], runtime: false}}]]
   end
   def application, do: []
 end
-''').replace('DEPS_PATH', json.dumps(args.deps_path)))
+''')
     original = "# Consumer instructions\nPreserve me exactly.\n"
     (root / "AGENTS.md").write_text(original)
     run(root, "mix", "deps.get")
@@ -60,9 +79,9 @@ end
         assert area in listing, area
     run(root, "mix", "agent_kit.check", expected=1)
     before = snapshot(root)
-    run(root, "mix", "agent_kit.install", "--dry-run")
+    run(root, "mix", "agent_kit.install", *selection, "--dry-run")
     assert snapshot(root) == before, "dry run wrote project files"
-    install_output = run(root, "mix", "agent_kit.install")
+    install_output = run(root, "mix", "agent_kit.install", *selection)
     assert "Next: run mix agent_kit.check" in install_output, install_output
     run(root, "mix", "agent_kit.check")
     installed = snapshot(root)
@@ -71,10 +90,7 @@ end
     owned = {".elixir-agent-kit/START.md", ".elixir-agent-kit/plans/.gitignore", ".elixir-agent-kit/state.tsv", "CLAUDE.md"}
     assert managed == owned | pointers, managed
     assert (root / ".elixir-agent-kit/plans/.gitignore").read_text() == "*\n!.gitignore\n"
-    generated = [root / ".elixir-agent-kit/START.md"] + [root / p for p in sorted(pointers)]
-    for index in generated:
-        for target in re.findall(r'\]\(([^)]+)\)', index.read_text()):
-            assert (index.parent / unquote(target.split('#', 1)[0])).is_file(), (index.name, target)
+    check_index_links(root, pointers)
     assert "\n@AGENTS.md\n" in (root / "CLAUDE.md").read_text(), "Claude block must import the managed AGENTS.md"
     assert "START.md" in (root / "AGENTS.md").read_text() and original in (root / "AGENTS.md").read_text()
     for p in pointers:
@@ -99,20 +115,16 @@ end
         run(root, "mix", "agent_kit.uninstall", "--agents", "codex", expected=1)
         assert snapshot(root) == installed
     if args.git_url:
-        for index in generated:
-            assert all(not Path(unquote(target)).is_absolute()
-                       for target in re.findall(r'\]\(([^)]+)\)', index.read_text())), index.name
         root = root.rename(Path(tmp) / "relocated consumer")
         run(root, "mix", "agent_kit.check")
         assert snapshot(root) == installed, "relocation changed generated references"
-        generated = [root / ".elixir-agent-kit/START.md"] + [root / p for p in sorted(pointers)]
-        for index in generated:
-            for target in re.findall(r'\]\(([^)]+)\)', index.read_text()):
-                assert (index.parent / unquote(target.split('#', 1)[0])).is_file(), (index.name, target)
-        # A fresh dependency download must restore access without regenerating guidance.
+        check_index_links(root, pointers)
+        # A clean refetch and rebuild must restore the selected workflows without a sync.
         shutil.rmtree(root / args.deps_path)
+        shutil.rmtree(root / "_build")
         run(root, "mix", "deps.get")
         run(root, "mix", "agent_kit.check")
+        check_index_links(root, pointers)
         assert snapshot(root) == installed, "dependency refetch changed consumer files"
     run(root, "mix", "agent_kit.check", env_name="test")
     run(root, "mix", "compile", "--warnings-as-errors", env_name="prod")
@@ -124,6 +136,6 @@ end
     assert not (root / ".agents").exists() and not (root / ".claude").exists(), "uninstall left empty skill directories"
     assert snapshot(root) == before, "uninstall did not restore consumer files"
     if args.git_url:
-        print(f"OK: relative Git references survive relocation and dependency refetch ({args.deps_path}).")
+        print(f"OK: recorded selection and relative Git references survive relocation, clean rebuild and refetch ({args.deps_path}).")
     print("OK: real Mix consumer fetch, all adapters, dry run, drift exit, repeated install, selection flags, "
           "dry-run uninstall, test/prod isolation and uninstall.")
