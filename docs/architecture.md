@@ -31,10 +31,12 @@ contents so large tasks can keep a plan there across compaction without the
 installer editing the project's `.gitignore`; uninstall removes that file and
 keeps any plan beside it, no longer ignored. The folder is not versioned, so a
 plan does not follow the task into another worktree. A block is found and hashed
-from its start marker to its end marker; the blank line between the user's text
-and the block belongs to the user's text, and the block keeps the line endings
-of the file it lives in, so a CRLF checkout, a linter that trims blank lines or
-a stripped final newline is not drift.
+from its start marker to its end marker. It follows an existing final newline.
+When the last line is unterminated, the block precedes the text to keep that line
+intact. Sync and uninstall preserve the bytes outside the block, including mixed
+line endings and blank lines. An older install may have added a blank line
+outside its recorded block. Uninstall keeps it along with the project's text.
+Managed content comparisons accept CRLF and a stripped final newline.
 Configuration selects instruction adapters and workflow IDs for routing. It does
 not prevent reading other workflows. Clients must load project instructions and
 be able to read the ignored dependency directory after `mix deps.get`.
