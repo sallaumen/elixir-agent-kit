@@ -53,9 +53,12 @@ then by scope:
 - Working, tested code that is hard to read inside its functions:
   [readable-code](skills/readable-code/SKILL.md); a misleading module name,
   location or public function name: [module-design](skills/module-design/SKILL.md).
-- Code that drifts from a pattern the project already chose:
-  [house-patterns](skills/house-patterns/SKILL.md), whatever style the request names; a
-  convention still to be chosen for many modules:
+- If the task asks which sites follow an accepted convention and which need
+  an exception, choose [house-patterns](skills/house-patterns/SKILL.md).
+  A project can have a written convention and still need
+  [functional-refactoring](skills/functional-refactoring/SKILL.md) when the
+  requested proof is a decision tested with plain values. If the decision's
+  owner or the convention for several modules is disputed, start with
   [architecture-review](skills/architecture-review/SKILL.md).
 
 "In a functional style" or "like Grokking Simplicity" points to
