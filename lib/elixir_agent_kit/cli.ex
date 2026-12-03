@@ -1,5 +1,6 @@
 defmodule ElixirAgentKit.CLI do
   @moduledoc false
+  alias ElixirAgentKit.Installer
 
   def run(action, args) do
     opts = options!(action, args, Mix.Project.config()[:elixir_agent_kit])
@@ -9,7 +10,7 @@ defmodule ElixirAgentKit.CLI do
     if action != :uninstall do
       skills = if is_list(opts[:skills]), do: Enum.map(opts[:skills], &to_string/1), else: ["all"]
 
-      case ElixirAgentKit.Installer.missing_library_files(library, skills) do
+      case Installer.missing_library_files(library, skills) do
         [] ->
           :ok
 
@@ -20,7 +21,7 @@ defmodule ElixirAgentKit.CLI do
       end
     end
 
-    result = ElixirAgentKit.Installer.run(action, File.cwd!(), opts)
+    result = Installer.run(action, File.cwd!(), opts)
     if action != :uninstall, do: warn_hidden_claude()
 
     case result do
@@ -80,7 +81,7 @@ defmodule ElixirAgentKit.CLI do
     # from mix.exs falls back to the default rather than to the recorded state.
     config =
       if project_config,
-        do: config |> Keyword.put_new(:agents, [:generic]) |> Keyword.put_new(:skills, :all),
+        do: Keyword.merge(Installer.default_selection(), config),
         else: config
 
     config

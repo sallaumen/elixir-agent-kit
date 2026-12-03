@@ -1,6 +1,6 @@
 defmodule ElixirAgentKit.InstallerTest do
   use ExUnit.Case, async: true
-  alias ElixirAgentKit.Installer
+  alias ElixirAgentKit.{CLI, Installer}
 
   setup do
     root =
@@ -233,6 +233,27 @@ defmodule ElixirAgentKit.InstallerTest do
       put(root, "AGENTS.md", contents)
       assert_raise ArgumentError, ~r/malformed/, fn -> Installer.run(:install, root) end
       assert get(root, "AGENTS.md") == contents
+    end
+  end
+
+  test "CLI selections reconcile fresh and recorded choices per key", %{root: root} do
+    state = Path.join(root, ".elixir-agent-kit/state.tsv")
+
+    assert {:ok, _} = Installer.run(:install, root, CLI.options!(:install, [], nil))
+    assert File.read!(state) =~ "agents\tgeneric\nskills\tall\n"
+
+    for {project, flags, agents, skills} <- [
+          {nil, [], "codex", "debugging"},
+          {nil, ["--skills", "code-review"], "codex", "code-review"},
+          {nil, ["--agents", "generic"], "generic", "debugging"},
+          {[], [], "generic", "all"},
+          {[agents: [:generic]], ["--agents", "claude"], "claude", "all"},
+          {[skills: ["code-review"]], ["--skills", "debugging"], "generic", "debugging"}
+        ] do
+      assert {:ok, _} = Installer.run(:sync, root, agents: [:codex], skills: ["debugging"])
+      opts = CLI.options!(:sync, flags, project)
+      assert {:ok, _} = Installer.run(:sync, root, opts)
+      assert File.read!(state) =~ "agents\t#{agents}\nskills\t#{skills}\n"
     end
   end
 
