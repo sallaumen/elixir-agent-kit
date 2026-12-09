@@ -15,6 +15,7 @@ python3 scripts/smoke_install.py
 python3 scripts/smoke_migration.py
 mix hex.build --output elixir_agent_kit-local.tar
 python3 scripts/check_package_links.py elixir_agent_kit-local.tar
+python3 scripts/smoke_package.py elixir_agent_kit-local.tar
 ```
 
 `mix check` checks formatting, compiles with warnings as errors and runs ExUnit
@@ -22,7 +23,12 @@ in the test environment. The library check validates metadata, provenance covera
 and local Markdown references. The smoke test builds a disposable consuming Mix
 project, installs from a local path, checks repeatability, and uninstalls. It cleans
 up its temporary project. The migration smoke fetches public v0.1.1 over the
-network and checks migration, conflict refusal and preservation in a disposable project. `mix hex.build` creates a local tarball; it does not publish.
+network and checks migration, conflict refusal and preservation in a disposable project. `mix hex.build` creates a local tarball; it does not publish. The package smoke
+serves that exact tarball through a signed, temporary localhost Hex registry,
+with an isolated `HEX_HOME`. It uses OpenSSL and fetches the previous stable Git
+tag (v1.2.2 by default; override with `--previous-tag`). It checks a clean install
+and a Git-to-Hex upgrade, compares installed payload and generated files, and
+verifies links, local content preservation, repeated install and uninstall.
 
 Use branches and pull requests after initial repository bootstrap. Stage only the
 files you changed. Avoid unrelated refactors and preserve other contributors' work.
